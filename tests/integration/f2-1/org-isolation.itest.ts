@@ -215,12 +215,12 @@ describe("F2.1 §2 — enoten fail-closed org resolver", () => {
     expect((await getResolvedOrg())?.id).toBe(ID.orgA)
   })
 
-  it("CLIENTE ostane na javni veji (nima administratorskega konteksta)", async () => {
+  it("CLIENTE brez tenant konteksta ostane brez organizacije", async () => {
     loginAs(ID.cliente, "CLIENTE", null)
     expect(await resolveSessionOrganization(state.session)).toBeNull()
     expect(await getEffectivePermissions(ID.cliente, ID.orgA)).toEqual([])
-    // Public resolution still serves the platform root tenant.
-    expect(await getResolvedOrg()).not.toBeNull()
+    // Brez podpisanega sluga ali preverjene domene ni platformnega tenant fallbacka.
+    expect(await getResolvedOrg()).toBeNull()
   })
 })
 
