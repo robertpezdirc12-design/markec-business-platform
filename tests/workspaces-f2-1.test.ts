@@ -57,9 +57,25 @@ describe("F2.1 — enoten fail-closed razreševalnik", () => {
     )
   })
 
-  it("anonimni javni fallback ostane nedotaknjen", () => {
-    expect(tenant).toContain('publishState: "PUBLISHED"')
-    expect(tenant).toContain('orderBy: { createdAt: "asc" }')
+  it("javni tenant se nikoli ne izbere z globalnim fallbackom", () => {
+    const publicStart = tenant.indexOf("export const getPublicOrg")
+    const sessionStart = tenant.indexOf(
+      "export const getSessionOrg",
+      publicStart
+    )
+    const publicResolver = tenant.slice(publicStart, sessionStart)
+    expect(publicResolver).toContain("getTrustedOrgSlug()")
+    expect(publicResolver).toContain("getCustomDomainOrg()")
+    expect(publicResolver).not.toContain("prisma.organization.findFirst")
+
+    const resolvedStart = tenant.indexOf(
+      "export async function getResolvedOrg"
+    )
+    const resolvedEnd = tenant.indexOf("// --- Reserved slugs", resolvedStart)
+    const resolvedResolver = tenant.slice(resolvedStart, resolvedEnd)
+    expect(resolvedResolver).toContain("getTrustedOrgSlug()")
+    expect(resolvedResolver).toContain("getCustomDomainOrg()")
+    expect(resolvedResolver).not.toContain("prisma.organization.findFirst")
   })
 })
 

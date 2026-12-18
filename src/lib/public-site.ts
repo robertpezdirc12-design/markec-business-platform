@@ -26,8 +26,7 @@ import type { Organization, SalonConfig } from "@prisma/client"
 // Resolution order (single source of truth — getPublicOrg):
 //   1. header org     (x-org-slug set by proxy for /s/[slug]/*)
 //   2. custom domain  (VERIFIED CustomDomain for the request host)
-//   3. session org    (admin/staff viewing bare routes)
-//   4. default org    (first ACTIVE + PUBLISHED organization)
+//   3. no tenant      (platform root / unknown host -> null)
 // ============================================================
 
 export interface PublicSiteData {
@@ -39,11 +38,10 @@ export interface PublicSiteData {
 /**
  * PR #103 review round 2 (Codex — lastne domene): resolution is
  * DELEGATED to getPublicOrg (tenant.ts) — one source of truth. The
- * previous local copy missed the custom-domain branch entirely (an
- * anonymous visitor on a verified custom domain landed on the OLDEST
- * ACTIVE organization — wrong-company branding on "/") and its final
- * fallback ignored publishState (a DRAFT tenant could serve the bare
- * domain). getPublicOrg implements both correctly (V-1/V-4 gates).
+ * previous local copy missed the custom-domain branch entirely, so an
+ * anonymous visitor on a verified custom domain landed on the wrong
+ * organization's site. getPublicOrg now resolves only signed tenant paths
+ * and VERIFIED custom domains; platform/unknown hosts have no tenant.
  */
 async function resolveOrg(): Promise<Organization | null> {
   return getPublicOrg()

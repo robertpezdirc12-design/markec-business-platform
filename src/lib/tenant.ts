@@ -100,30 +100,10 @@ export const getCustomDomainOrg = cache(async (): Promise<Organization | null> =
 })
 
 /**
- * PR #103 review round 4 (Codex — suspendirano podjetje na lastni domeni):
- * je trenutni gostitelj PREVERJENA custom domena — ne glede na stanje
- * najemnika? getCustomDomainOrg vrne null TUDI za preverjeno domeno z
- * onemogočenim (SUSPENDED) najemnikom, klicatelj pa ne more ločiti "ni
- * custom domena" od "custom domena z mrtvim najemnikom". Ta razlika je
- * ključna za fail-closed: platformski korenski fallback (prva objavljena
- * org) sme delovati SAMO na gostiteljih platforme — pod preverjeno tujim
- * gustiteljem nikoli (sicer bi mrtva domena serveirala privzeto
- * podjetje — napačna blagovna znamka).
- */
-const currentHostIsVerifiedDomain = cache(async (): Promise<boolean> => {
-  const requestHost = hostFromHostHeader((await headers()).get("host"))
-  if (!requestHost || isPlatformHost(requestHost, getPlatformHosts())) return false
-  const matched = await prisma.customDomain.findFirst({
-    where: { domain: requestHost, status: "VERIFIED" },
-    select: { id: true },
-  })
-  return !!matched
-})
-
-/**
  * The organization that serves the CURRENT public page:
  * either the tenant from /s/[slug] (x-org-slug header set AND signed by
- * the proxy) or the default (first) organization for bare routes.
+ * the proxy) or the tenant on the current VERIFIED custom domain.
+ * Platform hosts have no implicit tenant; callers must handle null.
  */
 export const getPublicOrg = cache(async (): Promise<Organization | null> => {
   const slug = await getTrustedOrgSlug()
@@ -140,7 +120,7 @@ export const getPublicOrg = cache(async (): Promise<Organization | null> => {
     }
     // UNKNOWN slug under /s/* (EPIC #3 E3-8 isolation fix): return null —
     // the (public) layout then renders the neutral maintenance screen.
-    // Falling through to the platform-root fallback here would serve the
+    // Falling through to a platform-root fallback here would serve the
     // DEFAULT tenant's site under someone else's URL (§16 B.5/E.8 leak).
     return null
   }
@@ -149,25 +129,15 @@ export const getPublicOrg = cache(async (): Promise<Organization | null> => {
   // On a custom hostname (a VERIFIED CustomDomain), serve that tenant.
   // The same gates as path URLs apply: ACTIVE tenant, PUBLISHED site;
   // anything else renders the maintenance screen (never another
-  // tenant's content). Platform hosts skip the lookup entirely.
+  // tenant's content).
   const customOrg = await getCustomDomainOrg()
   if (customOrg) return customOrg
 
-  // PR #103 review round 4 (Codex — suspendirano podjetje na lastni
-  // domeni): preverjena domena z najemnikom, ki ni dosegljaven (SUSPENDED
-  // ali neobjavljen za tujce), se konča tukaj — vzdrževalni zaslon.
-  // NIKOLI platformski fallback: privzeto objavljeno podjetje ne sme
-  // serveirati pod tujim preverjenim gustiteljem.
-  if (await currentHostIsVerifiedDomain()) return null
-
-  // Platform-root fallback: only a PUBLISHED tenant may serve the bare domain
-  // (a DRAFT tenant's site is private — EPIC #3 E3-1).
-  return prisma.organization.findFirst({
-    where: { status: "ACTIVE", publishState: "PUBLISHED" },
-    orderBy: { createdAt: "asc" },
-    // #105-nadaljevanje: modulna vrata tudi za platformski fallback.
-    include: { moduleStates: { select: { moduleId: true, state: true } } },
-  })
+  // The platform root is the MARKEC product, not an implicit storefront.
+  // Unknown/unverified hosts and inaccessible custom domains likewise have
+  // no tenant context. Public actions must fail closed instead of picking
+  // an unrelated organization's data.
+  return null
 })
 
 /**
@@ -223,10 +193,11 @@ export async function requirePublicOrg(): Promise<Organization> {
  * 1. tenant site (/s/[slug]) — the header tenant ALWAYS wins (prevents a
  *    signed-in admin of another salon from leaking their org into a tenant page)
  * 2. admin/staff session — their own organization (dashboard context)
- * 3. custom domain (public commerce surfaces without a proxy header —
- *    the host tenant wins over the anonymous fallback, never over the
- *    guarded session branch above)
- * 4. default (first ACTIVE) organization (bare public routes)
+ * 3. custom domain — resolve only its verified tenant
+ *
+ * Platform hosts and unknown/unverified domains never receive an implicit
+ * organization. This is intentionally different from product-wide platform
+ * actions, which must use an explicit platform-scoped resolver.
  */
 export async function getResolvedOrg(): Promise<Organization | null> {
   const slug = await getTrustedOrgSlug()
@@ -252,27 +223,12 @@ export async function getResolvedOrg(): Promise<Organization | null> {
     const sessionOrg = await getSessionOrg()
     if (sessionOrg) return sessionOrg
     // F2.0: a SIGNED-IN admin/staff whose own workspaces cannot be resolved
-    // must NOT be bound to the anonymous public default tenant. Anonymous
-    // visitors and CLIENTE still reach the public branches below unchanged.
+    // must NOT be bound to another tenant implicitly.
     return null
   }
-  // PR #103 review round 2 (Codex — lastne domene): booking/checkout/inquiry
-  // resolve the org for PUBLIC actions; on a custom domain without a proxy
-  // header (proxy-less deployments) the VERIFIED host must win over the
-  // first-ACTIVE fallback — otherwise the action would target the WRONG
-  // tenant. Clients (role CLIENTE) and anonymous visitors reach this branch;
-  // ADMIN/STAFF returned in branch 2 above (their dashboard context).
-  const customOrg = await getCustomDomainOrg()
-  if (customOrg) return customOrg
-  // PR #103 review round 4 (Codex — suspendirano podjetje na lastni
-  // domeni): preverjena domena z neaktivnim najemnikom nikoli ne pade na
-  // prvo ACTIVE org — javna akcija pod mrtvo domeno mora odpovedati
-  // (fail-closed), ne ciljati napačnega podjetja.
-  if (await currentHostIsVerifiedDomain()) return null
-  return prisma.organization.findFirst({
-    where: { status: "ACTIVE" },
-    orderBy: { createdAt: "asc" },
-  })
+  // Clients (role CLIENTE) and anonymous visitors may use only the verified
+  // current custom domain. The platform host itself is not a tenant.
+  return getCustomDomainOrg()
 }
 
 // --- Reserved slugs that collide with real routes ---

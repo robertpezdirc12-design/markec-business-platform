@@ -53,7 +53,8 @@ type CartPersist = (
   options: PersistOptions<CartState, CartPersistedState>
 ) => StateCreator<CartState>
 
-/** Bare routes (platform root) share the fallback cart of the default org. */
+/** Bare platform routes use an isolated cart bucket; tenant checkout still
+ * requires a verified tenant context on the server. */
 const ORG_FALLBACK = ""
 
 const orgItems = (state: {
