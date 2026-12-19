@@ -154,10 +154,9 @@ export default async function PublicLayout({
 
   // E4-2b — owner-supplied analytics (GA4). The script is injected ONLY
   // when a PUBLISHED tenant site is being served AND the owner saved a
-  // valid measurement ID. Null for the platform-root default tenant
-  // without a site, hidden states and invalid/absent IDs — the platform
-  // itself never tracks anyone (analyticsScriptIdFor is the single
-  // testable decision point for this rule).
+  // valid measurement ID. If there is no tenant context or the site is
+  // hidden, the platform itself never tracks anyone; analyticsScriptIdFor
+  // is the single testable decision point for this rule.
   let analyticsId: string | null = null
   if (org && gate === "published") {
     const config = await prisma.salonConfig.findUnique({

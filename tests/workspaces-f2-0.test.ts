@@ -252,11 +252,23 @@ describe("F2.0 #5 — popravljeni SAMO dokazano napačni konteksti", () => {
     )
   })
 
-  it("anonimni javni platformni fallback ostane nedotaknjen", () => {
-    expect(tenant).toContain(
-      'where: { status: "ACTIVE", publishState: "PUBLISHED" }'
+  it("anonimni javni kontekst ne dobi privzetega podjetja", () => {
+    const publicStart = tenant.indexOf("export const getPublicOrg")
+    const sessionStart = tenant.indexOf(
+      "export const getSessionOrg",
+      publicStart
     )
-    expect(tenant).toContain("getPublicOrg")
+    const publicResolver = tenant.slice(publicStart, sessionStart)
+    const resolvedStart = tenant.indexOf(
+      "export async function getResolvedOrg"
+    )
+    const resolvedEnd = tenant.indexOf("// --- Reserved slugs", resolvedStart)
+    const resolvedResolver = tenant.slice(resolvedStart, resolvedEnd)
+
+    expect(publicResolver).toContain("getCustomDomainOrg()")
+    expect(publicResolver).not.toContain("prisma.organization.findFirst")
+    expect(resolvedResolver).toContain("getCustomDomainOrg()")
+    expect(resolvedResolver).not.toContain("prisma.organization.findFirst")
   })
 
   it("PermissionsProvider.isAdmin izhaja iz vloge v AKTIVNEM workspaceu", () => {

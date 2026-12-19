@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { CalendarIcon } from "@/components/icons/calendar-icon"
 import Link from "next/link"
 import { getPublicOrg } from "@/lib/tenant"
-import { orgPath } from "@/lib/org-path"
+import { customerDiscoveryHref } from "@/lib/customer-discovery"
 
 interface MyAppointmentsPageProps {
   searchParams: Promise<{ new?: string }>
@@ -33,8 +33,8 @@ export default async function MyAppointmentsPage(
     redirect("/api/auth/signin?callbackUrl=/my-appointments")
   }
 
-  // Tenant prefix so the booking CTA stays inside /s/{slug}/services
-  // instead of falling back to the default org's catalog.
+  // Keep the CTA inside its tenant when scoped. At platform root, send
+  // customers to the marketplace instead of a tenantless /services route.
   const org = await getPublicOrg()
 
   // Fetch user's appointments
@@ -98,13 +98,13 @@ export default async function MyAppointmentsPage(
 
         {/* Book New Appointment Button */}
         <div className="mt-8">
-          <Link href={orgPath(org?.slug, "/services")}>
+          <Link href={customerDiscoveryHref(org?.slug, "/services")}>
             <Button
               size="lg"
               className="w-full shadow-lg transition hover:scale-105 sm:w-auto"
             >
               <CalendarIcon size={20} className="mr-2" weight="regular" />
-              Rezerviraj nov termin
+              {org ? "Rezerviraj nov termin" : "Poišči podjetje in rezerviraj"}
             </Button>
           </Link>
         </div>

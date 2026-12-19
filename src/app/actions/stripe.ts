@@ -356,8 +356,9 @@ export async function verifyAndCreateAppointment(sessionId: string) {
       }
     }
 
-    // Resolve the tenant organization: from checkout metadata, falling back
-    // to the first ACTIVE organization (getPublicOrg behavior)
+    // Resolve the tenant organization from Stripe's checkout metadata.
+    // If metadata is absent, use only the request's verified tenant context;
+    // the platform root has no implicit default organization.
     const org = metadata.orgId
       ? await getOrgById(metadata.orgId)
       : await getPublicOrg()

@@ -130,13 +130,11 @@ describe("#100 F5 HIDDEN (skrito javno, plošča dela)", () => {
 })
 
 describe("#100 8.C struktura: resolve, akcije, UI, vrata", () => {
-  it("resolve: org vključi moduleStates (getOrgBySlug/getOrgById/custom domena/platformski fallback)", () => {
+  it("resolve: org vključi moduleStates le za org-scoped resolvers", () => {
     const tenant = read("src/lib/tenant.ts")
-    // #105-nadaljevanje: 4 nalagalci org vrstice vsi vključijo moduleStates —
-    // getOrgBySlug, getOrgById, getCustomDomainOrg (custom domene) in
-    // platformski root fallback. Brez tega bi modulna vrata (zadnja beseda)
-    // pod custom domeno / fallbackom gledala samo overrides.
-    expect(tenant.match(/include: \{ moduleStates/g)?.length).toBe(4)
+    // getOrgBySlug, getOrgById in getCustomDomainOrg vključijo moduleStates;
+    // platformski root nima več implicitnega org fallbacka.
+    expect(tenant.match(/include: \{ moduleStates/g)?.length).toBe(3)
   })
 
   it("resolveEffectiveProfile: moduleStates so zadnja beseda (celoten tok)", () => {
