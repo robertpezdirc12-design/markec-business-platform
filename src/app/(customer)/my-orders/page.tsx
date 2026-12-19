@@ -16,6 +16,7 @@ import { redirect } from "next/navigation"
 import { getCustomerOrders } from "@/app/actions/orders"
 import { formatCurrency } from "@/lib/utils/format"
 import { getPublicOrg } from "@/lib/tenant"
+import { customerDiscoveryHref } from "@/lib/customer-discovery"
 import { orgPath } from "@/lib/org-path"
 import { shortOrderNumber } from "@/lib/orders/number"
 
@@ -48,8 +49,8 @@ export default async function MyOrdersPage() {
   }
 
   const orders = await getCustomerOrders()
-  // Tenant prefix so the empty-state CTA and per-order detail links stay
-  // inside /s/{slug} instead of falling back to the default org's store.
+  // Keep the CTA inside its tenant when scoped. At platform root, send
+  // customers to the marketplace rather than a tenantless /shop route.
   const org = await getPublicOrg()
 
   return (
@@ -78,7 +79,9 @@ export default async function MyOrdersPage() {
                 Ko opravite nakup, se bodo vaša naročila prikazala tukaj.
               </p>
               <Button asChild>
-                <Link href={orgPath(org?.slug, "/shop")}>Začnite z nakupovanjem</Link>
+                <Link href={customerDiscoveryHref(org?.slug, "/shop")}>
+                  {org ? "Začnite z nakupovanjem" : "Raziščite podjetja"}
+                </Link>
               </Button>
             </CardContent>
           </Card>

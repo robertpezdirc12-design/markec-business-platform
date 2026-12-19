@@ -1,7 +1,7 @@
 /**
  * Server-safe helper: prefix a path with the tenant slug.
  * orgPath("salon-luna", "/services") => "/s/salon-luna/services"
- * orgPath(null, "/services") => "/services" (default org)
+ * orgPath(null, "/services") => "/services" (unprefixed platform route)
  */
 export function orgPath(slug: string | null | undefined, path: string): string {
   // Defense-in-depth (XSS): owner-editable hrefs (CTA, custom sections) are
