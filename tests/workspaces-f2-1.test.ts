@@ -75,6 +75,8 @@ describe("F2.1 — enoten fail-closed razreševalnik", () => {
     const resolvedResolver = tenant.slice(resolvedStart, resolvedEnd)
     expect(resolvedResolver).toContain("getTrustedOrgSlug()")
     expect(resolvedResolver).toContain("getCustomDomainOrg()")
+    expect(resolvedResolver).toContain("resolveOrganizationMemberRole")
+    expect(resolvedResolver).not.toContain("session.user.role")
     expect(resolvedResolver).not.toContain("prisma.organization.findFirst")
   })
 })

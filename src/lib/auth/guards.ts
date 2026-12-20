@@ -204,6 +204,63 @@ export async function resolveSessionOrganization(
 }
 
 /**
+ * Resolve the current active tenant and its current member role together.
+ * The JWT role is deliberately ignored; if membership disappears or the org
+ * is inactive during resolution, this helper fails closed.
+ */
+export async function resolveOrganizationMemberRole(
+  userId: string,
+  organizationId: string
+): Promise<string | null> {
+  const membership = await prisma.organizationMember.findUnique({
+    where: { organizationId_userId: { organizationId, userId } },
+    select: {
+      role: true,
+      customRoleId: true,
+      organization: { select: { status: true } },
+    },
+  })
+  if (!membership || membership.organization.status !== "ACTIVE") return null
+
+  // Invalid, deleted, or cross-tenant assignments are not absence: deny all
+  // role-only entrypoints instead of falling back to ADMIN/STAFF.
+  if (membership.customRoleId !== null) {
+    const customRole = await prisma.customRole.findFirst({
+      where: { id: membership.customRoleId, organizationId },
+      select: { id: true },
+    })
+    if (!customRole) return null
+  }
+  return membership.role
+}
+
+/**
+ * Resolve the current active tenant and its current member role together.
+ * The JWT role is deliberately ignored; if membership disappears, the role
+ * assignment is invalid, or the org is inactive, this helper fails closed.
+ */
+export async function resolveSessionOrgRole(
+  session: SessionOrgRef
+): Promise<{ org: Organization; role: string } | null> {
+  const org = await resolveSessionOrganization(session)
+  const userId = session.user?.id
+  if (!org || !userId) return null
+
+  const role = await resolveOrganizationMemberRole(userId, org.id)
+  if (!role) return null
+  return { org, role }
+}
+
+/** Resolve staff-portal context only when the active membership is STAFF. */
+export async function resolveSessionStaffOrg(
+  session: SessionOrgRef
+): Promise<{ org: Organization; role: "STAFF" } | null> {
+  const context = await resolveSessionOrgRole(session)
+  if (context?.role !== "STAFF") return null
+  return { org: context.org, role: "STAFF" }
+}
+
+/**
  * F2.1 action guard: a signed-in caller bound to exactly one of their own
  * ACTIVE workspaces. Throws `UnauthorizedError` when the org cannot be
  * safely resolved — access is DENIED, never rerouted to a default tenant.
@@ -295,7 +352,7 @@ export async function requirePermissionOrg(key: PermissionKey): Promise<{
   }
   org: Organization
 }> {
-  const session = await requireRole(["ADMIN"])
+  const session = await requireSession()
   // F0: resolve the org FIRST so permissions are checked org-scoped
   // (role + custom role per OrganizationMember), never against a stale
   // global User.role that could grant another workspace's rights.
@@ -340,7 +397,7 @@ export async function requireAnyPermissionOrg(keys: PermissionKey[]): Promise<{
   }
   org: Organization
 }> {
-  const session = await requireRole(["ADMIN"])
+  const session = await requireSession()
   // F0: org-scoped permissions (see requirePermissionOrg).
   const org = await resolveSessionOrg(session)
   if (!org)
@@ -475,7 +532,7 @@ export async function requireUnrestrictedAdmin(): Promise<{
   }
   org: Organization
 }> {
-  const session = await requireRole(["ADMIN"])
+  const session = await requireSession()
   // F0: org-scoped permissions — escalate-only when the member holds ALL
   // keys in the ACTIVE organization specifically (not another workspace).
   const org = await resolveSessionOrg(session)

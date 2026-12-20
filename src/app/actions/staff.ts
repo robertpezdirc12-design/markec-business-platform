@@ -5,7 +5,11 @@ import { prisma } from "@/lib/prisma"
 import { CreateStaffInput } from "@/lib/interfaces"
 import { revalidatePath } from "next/cache"
 import { auth } from "@/lib/auth/auth"
-import { UnauthorizedError, requirePermissionOrg } from "@/lib/auth/guards"
+import {
+  UnauthorizedError,
+  requirePermissionOrg,
+  resolveSessionStaffOrg,
+} from "@/lib/auth/guards"
 import { getPublicOrg, getSessionOrg } from "@/lib/tenant"
 import { enforcePlanLimit } from "@/lib/plans/resolve"
 import { getLocaleFromCookies } from "@/lib/i18n/server"
@@ -534,7 +538,14 @@ export const toggleStaffActiveStatus = async (id: string) => {
 export const getCurrentStaffMember = async () => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
@@ -602,7 +613,14 @@ export const getCurrentStaffMember = async () => {
 export const getStaffPortalStats = async () => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
@@ -683,7 +701,14 @@ export const getStaffPortalStats = async () => {
 export const getStaffTodaysAppointments = async () => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
@@ -769,7 +794,14 @@ export const getStaffAppointments = async (
 ) => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
@@ -901,7 +933,14 @@ export const getStaffAppointments = async (
 export const getStaffProfile = async () => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
@@ -969,7 +1008,14 @@ export const getStaffProfile = async () => {
 export const getStaffAssignedServices = async () => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
@@ -1033,7 +1079,14 @@ export const getStaffAssignedServices = async () => {
 export const updateStaffSelfProfile = async (data: StaffSelfUpdateFormData) => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
@@ -1098,7 +1151,14 @@ export const updateStaffSelfProfile = async (data: StaffSelfUpdateFormData) => {
 export const getStaffWorkingHours = async () => {
   const session = await auth()
 
-  if (!session?.user.role || session.user.role !== "STAFF") {
+  if (!session?.user?.id) {
+    return {
+      success: false,
+      error: "Unauthorized",
+    }
+  }
+  const staffOrg = await resolveSessionStaffOrg(session)
+  if (!staffOrg) {
     return {
       success: false,
       error: "Unauthorized",
