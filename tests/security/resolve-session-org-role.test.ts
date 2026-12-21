@@ -8,9 +8,18 @@ const database = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/auth/auth", () => ({ auth: vi.fn() }))
+// Complete the prisma mock so the test is hermetic: if the real
+// `memberships` resolution path ever executes (module-cache leak across
+// test files), its `findMany`/`findFirst` calls hit stubs instead of
+// `undefined`. `findMany → []` + `findFirst → null` keep the same-org
+// resolution deterministic through the `sessionOrganizationId` fallback.
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    organizationMember: { findUnique: database.findMembership },
+    organizationMember: {
+      findUnique: database.findMembership,
+      findMany: () => Promise.resolve([]),
+      findFirst: () => Promise.resolve(null),
+    },
     customRole: { findFirst: database.findCustomRole },
     organization: { findUnique: database.findOrganization },
   },
