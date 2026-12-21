@@ -48,7 +48,11 @@ import { sendAppointmentCancelledEmail } from "@/lib/email/appointment-cancelled
 import { sendAppointmentRescheduledEmail } from "@/lib/email/appointment-rescheduled"
 import { sendAppointmentExpiredEmail } from "@/lib/email/appointment-expired"
 import { getSessionOrg, getPublicOrg, getResolvedOrg, getTrustedOrgSlug } from "@/lib/tenant"
-import { requirePermissionOrg, UnauthorizedError } from "@/lib/auth/guards"
+import {
+  requirePermissionOrg,
+  UnauthorizedError,
+  resolveOrganizationMemberRole,
+} from "@/lib/auth/guards"
 import { rateLimit, getClientIp } from "@/lib/rate-limit"
 import { pickIdentityMatch } from "@/lib/customers/identity"
 import { isOrgStripeConfigured } from "@/lib/stripe"
@@ -165,15 +169,14 @@ export async function getOrgTimezone(organizationId?: string): Promise<string> {
 export async function getCurrentUserStaffId(): Promise<string | null> {
   const session = await auth()
 
-  if (!session?.user || !["STAFF", "ADMIN"].includes(session.user.role)) {
-    return null
-  }
+  if (!session?.user?.id) return null
 
-  // F2.3.1: resolve within the ACTIVE (request) organization. A user may be
-  // staff in several orgs — a global one-to-one lookup would return an
-  // arbitrary Staff from the wrong org, leaking the self-booking guard.
+  // Resolve within the ACTIVE request organization and require a fresh
+  // organization membership role; the JWT role may be stale or revoked.
   const org = await resolveRequestOrg()
   if (!org) return null
+  const role = await resolveOrganizationMemberRole(session.user.id, org.id)
+  if (!role || !["STAFF", "ADMIN"].includes(role)) return null
 
   const staff = await prisma.staff.findUnique({
     where: {
@@ -693,15 +696,15 @@ export async function createAppointment(
     // termine strankam samemu sebi kot izvajalcu (pogost scenarij:
     // lastnik JE osebje). Brez izjeme je plošča vrnila "Pri sebi ne
     // morete rezervirati termina" za vsak termin svojega profila.
-    const isAdminCreating = session?.user?.role === "ADMIN" && !!data.guestName
+    const actorRole = session?.user?.id
+      ? await resolveOrganizationMemberRole(session.user.id, org.id)
+      : null
+    const isCurrentOrgEmployee = actorRole === "STAFF" || actorRole === "ADMIN"
+    const isAdminCreating = actorRole === "ADMIN" && !!data.guestName
 
     // Prevent employees from booking appointments with themselves
     // (izjema: ADMIN ustvarja termin ZA stranko — glej komentar zgoraj)
-    if (
-      session?.user &&
-      ["STAFF", "ADMIN"].includes(session.user.role) &&
-      !isAdminCreating
-    ) {
+    if (isCurrentOrgEmployee && !isAdminCreating && session?.user?.id) {
       // F2.3.1: org-scoped — prevent self-booking only against the employee's
       // Staff row in the CURRENT (request) org, never an arbitrary Staff from
       // another org (a user may be staff in several orgs).
@@ -759,10 +762,7 @@ export async function createAppointment(
     // SECURITY: employee discount is derived server-side from the session role,
     // never trusted from client arguments. It only applies when an authenticated
     // STAFF/ADMIN user books for themselves (not when creating for a customer).
-    const isEmployeeBooking =
-      !!session?.user &&
-      ["STAFF", "ADMIN"].includes(session.user.role) &&
-      !isAdminCreating
+    const isEmployeeBooking = isCurrentOrgEmployee && !isAdminCreating
 
     // Apply 20% employee discount if applicable — na CELO košarico
     // (storitve + dodatki), enako kot v createCheckoutSession.
@@ -1861,7 +1861,7 @@ export async function updateAppointmentStatus(
     },
     select: { role: true },
   })
-  const orgRole = membership?.role ?? session.user.role
+  const orgRole = membership?.role ?? null
   if (!canManageAppointments && orgRole !== "STAFF") {
     throw new UnauthorizedError(
       "You do not have permission to perform this action"
@@ -2337,7 +2337,7 @@ export async function recordAppointmentTip(
     },
     select: { role: true },
   })
-  const orgRole = membership?.role ?? session.user.role
+  const orgRole = membership?.role ?? null
   if (!canManageAppointments && orgRole !== "STAFF") {
     throw new UnauthorizedError(
       "You do not have permission to perform this action"

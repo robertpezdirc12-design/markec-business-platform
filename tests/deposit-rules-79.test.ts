@@ -251,9 +251,11 @@ describe("#79 — one helper, three creation paths, no drift", () => {
     expect(webhook).toMatch(/metadata\.depositAmount/)
   })
 
-  it("the admin-creates-for-guest hole is closed (no employee discount for guest bookings)", () => {
+  it("employee discounts use the active organization role, not the JWT", () => {
     const src = read("src/app/actions/stripe.ts")
-    expect(src).toMatch(/"STAFF", "ADMIN"\]\.includes\(session\.user\.role\) &&\s*\n\s*!data\.guestName/)
+    expect(src).toContain("resolveSessionOrgRole(session)")
+    expect(src).not.toMatch(/includes\(session\.user\.role\)/)
+    expect(src).toMatch(/isEmployeeBooking[\s\S]*?!data\.guestName/)
   })
 })
 

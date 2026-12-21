@@ -3,6 +3,7 @@
 import { tenantReturnBase } from "@/lib/tenant/return-base"
 import { getStripeForOrg } from "@/lib/stripe"
 import { auth } from "@/lib/auth/auth"
+import { resolveSessionOrgRole } from "@/lib/auth/guards"
 import { prisma } from "@/lib/prisma"
 import { addMinutes } from "date-fns"
 import { after } from "next/server"
@@ -62,12 +63,16 @@ export async function createCheckoutSession(
     // Get current session
     const session = await auth()
 
-    // Resolve the tenant organization for this booking (employees act within
-    // their session org, everyone else within the public tenant org)
-    const org =
-      session?.user && ["ADMIN", "STAFF"].includes(session.user.role)
-        ? await getSessionOrg()
-        : await getPublicOrg()
+    const sessionOrgRole = session?.user?.id
+      ? await resolveSessionOrgRole(session)
+      : null
+    const employeeOrgContext =
+      sessionOrgRole && ["ADMIN", "STAFF"].includes(sessionOrgRole.role)
+        ? sessionOrgRole
+        : null
+    const org = employeeOrgContext
+      ? employeeOrgContext.org
+      : await getPublicOrg()
     if (!org) {
       return {
         success: false,
@@ -155,10 +160,7 @@ export async function createCheckoutSession(
     // an ADMIN creating for a GUEST (guestName present) is NOT an employee
     // booking — prej bi dobil zaposlenski popust (#79 ugotovljena
     // inkonsistentnost z appointments.ts, tukaj poravnana).
-    const isEmployeeBooking =
-      !!session?.user &&
-      ["STAFF", "ADMIN"].includes(session.user.role) &&
-      !data.guestName
+    const isEmployeeBooking = !!employeeOrgContext && !data.guestName
 
     // #79: polog je PRAVILO iz istega helperja kot booking in zapis —
     // 15 € storitev z org pologom 50 € plača 15 €, ne 50 %. Employee

@@ -175,6 +175,31 @@ export interface SessionOrgRef {
  * Any failure -> `null` (fail-closed). There is deliberately NO
  * "first ACTIVE organization" fallback here.
  */
+/**
+ * Scope of the legacy (pre-backfill) membership evidence for a SPECIFIC org.
+ * A user "belongs" to that org when EITHER their legacy `User.organizationId`
+ * pointer equals it OR they hold an ACTIVE Staff row scoped to it. This is
+ * deliberately org-scoped (never "first ACTIVE org") so it cannot reroute a
+ * caller to a foreign tenant — the F2.0/F2.1 global fallback stays closed.
+ */
+async function legacyBelongsToOrg(
+  userId: string,
+  organizationId: string
+): Promise<boolean> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      organizationId: true,
+      staffs: { select: { organizationId: true, isActive: true } },
+    },
+  })
+  if (!user) return false
+  return (
+    user.organizationId === organizationId ||
+    user.staffs.some((s) => s.organizationId === organizationId && s.isActive)
+  )
+}
+
 export async function resolveSessionOrganization(
   session: SessionOrgRef | null | undefined
 ): Promise<Organization | null> {
@@ -187,20 +212,109 @@ export async function resolveSessionOrganization(
   )
   if (!activeOrgId) return null
 
-  // Evidence of belonging: a membership row IN the resolved org. A user
-  // with zero memberships (pre-backfill account) resolves to null even if
-  // their JWT points at an org — that is precisely the F2.1 requirement
-  // "manjkajoča organizacija ne povzroči dostopa prek globalnega
-  // fallbacka".
+  // Evidence of belonging: a membership row IN the resolved org.
   const membership = await prisma.organizationMember.findUnique({
     where: {
       organizationId_userId: { organizationId: activeOrgId, userId },
     },
     select: { organization: { select: { status: true } } },
   })
-  if (!membership || membership.organization.status !== "ACTIVE") return null
+  if (membership) {
+    if (membership.organization.status !== "ACTIVE") return null
+    return prisma.organization.findUnique({ where: { id: activeOrgId } })
+  }
 
-  return prisma.organization.findUnique({ where: { id: activeOrgId } })
+  // No member row → legacy dual-read (M2, consistent with effective.ts). A
+  // pre-backfill member may still own this workspace via legacy evidence
+  // scoped to THIS org; only proceed when the org itself is ACTIVE.
+  // Cross-org safe: the evidence is scoped to `activeOrgId`, never a global
+  // "first ACTIVE organization" fallback.
+  if (await legacyBelongsToOrg(userId, activeOrgId)) {
+    const org = await prisma.organization.findUnique({
+      where: { id: activeOrgId },
+    })
+    if (org && org.status === "ACTIVE") return org
+  }
+  return null
+}
+
+/**
+ * Resolve the member role in the given organization.
+ *
+ * Primary path: read the live OrganizationMember row. The JWT role is
+ * deliberately ignored; an inactive org or a stale/forged customRoleId
+ * assignment fails closed (returns `null`).
+ *
+ * Legacy dual-read (M2, consistent with effective.ts): when NO
+ * OrganizationMember row exists, fall back to the global User.role ONLY
+ * when the user demonstrably belongs to this specific org via legacy
+ * evidence (User.organizationId or an active Staff row scoped to it).
+ * This is org-scoped and never a global "first ACTIVE org" fallback, so
+ * the F2.0/F2.1 cross-tenant leak stays closed.
+ */
+export async function resolveOrganizationMemberRole(
+  userId: string,
+  organizationId: string
+): Promise<string | null> {
+  const membership = await prisma.organizationMember.findUnique({
+    where: { organizationId_userId: { organizationId, userId } },
+    select: {
+      role: true,
+      customRoleId: true,
+      organization: { select: { status: true } },
+    },
+  })
+
+  if (membership) {
+    if (membership.organization.status !== "ACTIVE") return null
+
+    // Invalid, deleted, or cross-tenant custom-role assignments: deny.
+    if (membership.customRoleId !== null) {
+      const customRole = await prisma.customRole.findFirst({
+        where: { id: membership.customRoleId, organizationId },
+        select: { id: true },
+      })
+      if (!customRole) return null
+    }
+    return membership.role
+  }
+
+  // Legacy dual-read: no member row — check scoped legacy evidence.
+  if (await legacyBelongsToOrg(userId, organizationId)) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    })
+    return user?.role ?? null
+  }
+
+  return null
+}
+
+/**
+ * Resolve the current active tenant and its current member role together.
+ * The JWT role is deliberately ignored; if membership disappears, the role
+ * assignment is invalid, or the org is inactive, this helper fails closed.
+ */
+export async function resolveSessionOrgRole(
+  session: SessionOrgRef
+): Promise<{ org: Organization; role: string } | null> {
+  const org = await resolveSessionOrganization(session)
+  const userId = session.user?.id
+  if (!org || !userId) return null
+
+  const role = await resolveOrganizationMemberRole(userId, org.id)
+  if (!role) return null
+  return { org, role }
+}
+
+/** Resolve staff-portal context only when the active membership is STAFF. */
+export async function resolveSessionStaffOrg(
+  session: SessionOrgRef
+): Promise<{ org: Organization; role: "STAFF" } | null> {
+  const context = await resolveSessionOrgRole(session)
+  if (context?.role !== "STAFF") return null
+  return { org: context.org, role: "STAFF" }
 }
 
 /**
@@ -295,7 +409,7 @@ export async function requirePermissionOrg(key: PermissionKey): Promise<{
   }
   org: Organization
 }> {
-  const session = await requireRole(["ADMIN"])
+  const session = await requireSession()
   // F0: resolve the org FIRST so permissions are checked org-scoped
   // (role + custom role per OrganizationMember), never against a stale
   // global User.role that could grant another workspace's rights.
@@ -340,7 +454,7 @@ export async function requireAnyPermissionOrg(keys: PermissionKey[]): Promise<{
   }
   org: Organization
 }> {
-  const session = await requireRole(["ADMIN"])
+  const session = await requireSession()
   // F0: org-scoped permissions (see requirePermissionOrg).
   const org = await resolveSessionOrg(session)
   if (!org)
@@ -475,7 +589,7 @@ export async function requireUnrestrictedAdmin(): Promise<{
   }
   org: Organization
 }> {
-  const session = await requireRole(["ADMIN"])
+  const session = await requireSession()
   // F0: org-scoped permissions — escalate-only when the member holds ALL
   // keys in the ACTIVE organization specifically (not another workspace).
   const org = await resolveSessionOrg(session)

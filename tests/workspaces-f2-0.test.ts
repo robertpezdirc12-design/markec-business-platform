@@ -245,11 +245,11 @@ describe("F2.0 #5 — popravljeni SAMO dokazano napačni konteksti", () => {
     expect(guards).not.toContain("mayUseLegacyDefaultOrg(")
     expect(tenant).not.toContain("mayUseLegacyDefaultOrg(")
     expect(tenant).not.toContain("legacyDefaultAllowed")
-    // signed-in ADMIN/STAFF brez razrešenega org ne pade na javni default
-    expect(tenant).toContain("if (sessionOrg) return sessionOrg")
-    expect(tenant).toMatch(
-      /if \(sessionOrg\) return sessionOrg[\s\S]{0,300}return null/
-    )
+    // signed-in ADMIN/STAFF brez razrešenega org ne pade na javni default:
+    // novi razreševalnik getResolvedOrg preverja TEKOČO članstvo (fail-closed),
+    // ne staro sejo – zato je stara globalna rezervna pot izbrana.
+    expect(tenant).toContain("resolveOrganizationMemberRole")
+    expect(tenant).not.toContain("if (sessionOrg) return sessionOrg")
   })
 
   it("anonimni javni kontekst ne dobi privzetega podjetja", () => {

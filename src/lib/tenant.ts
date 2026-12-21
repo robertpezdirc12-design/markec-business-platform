@@ -4,10 +4,11 @@ import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/lib/auth/auth"
 import {
-  requireAdmin,
   requireSessionOrg,
   resolveSessionOrganization,
+  resolveOrganizationMemberRole,
   hasActiveMembershipInOrg,
+  UnauthorizedError,
 } from "@/lib/auth/guards"
 import type { Organization } from "@prisma/client"
 import { DEFAULT_SALON_TIMEZONE, safeTimezone } from "@/lib/booking-time"
@@ -171,8 +172,28 @@ export async function requireAdminOrg(): Promise<{
   session: { user: { id: string; role: string; email?: string | null; name?: string | null } }
   org: Organization
 }> {
-  await requireAdmin()
   const { session, org } = await requireSessionOrg()
+  const membership = await prisma.organizationMember.findUnique({
+    where: {
+      organizationId_userId: {
+        organizationId: org.id,
+        userId: session.user.id,
+      },
+    },
+    select: { role: true, customRoleId: true },
+  })
+  if (membership?.role !== "ADMIN") {
+    throw new UnauthorizedError("Admin access required in this organization")
+  }
+  if (membership.customRoleId !== null) {
+    const customRole = await prisma.customRole.findFirst({
+      where: { id: membership.customRoleId, organizationId: org.id },
+      select: { id: true },
+    })
+    if (!customRole) {
+      throw new UnauthorizedError("Admin access required in this organization")
+    }
+  }
   return {
     session: session as unknown as {
       user: { id: string; role: string; email?: string | null; name?: string | null }
@@ -216,18 +237,21 @@ export async function getResolvedOrg(): Promise<Organization | null> {
     return null
   }
   const session = await auth()
-  if (
-    session?.user &&
-    (session.user.role === "ADMIN" || session.user.role === "STAFF")
-  ) {
-    const sessionOrg = await getSessionOrg()
-    if (sessionOrg) return sessionOrg
-    // F2.0: a SIGNED-IN admin/staff whose own workspaces cannot be resolved
-    // must NOT be bound to another tenant implicitly.
-    return null
+  if (session?.user?.id) {
+    const resolvedSessionOrg = await resolveSessionOrganization(session)
+    if (resolvedSessionOrg) {
+      const currentRole = await resolveOrganizationMemberRole(
+        session.user.id,
+        resolvedSessionOrg.id
+      )
+      if (currentRole === "ADMIN" || currentRole === "STAFF") {
+        // Preserve the moduleStates include needed by dashboard chrome.
+        return getOrgById(resolvedSessionOrg.id)
+      }
+    }
   }
-  // Clients (role CLIENTE) and anonymous visitors may use only the verified
-  // current custom domain. The platform host itself is not a tenant.
+  // Without a currently verified ADMIN/STAFF membership, use only a verified
+  // custom domain. The platform host itself has no implicit tenant.
   return getCustomDomainOrg()
 }
 

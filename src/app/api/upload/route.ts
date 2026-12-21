@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { validateImageUpload, ALLOWED_IMAGE_MIME_TYPES } from "@/lib/uploads/image-type"
 import { auth } from "@/lib/auth/auth"
+import { resolveSessionOrgRole } from "@/lib/auth/guards"
 import { prisma } from "@/lib/prisma"
 import { v2 as cloudinary } from "cloudinary"
-import { getSessionOrg } from "@/lib/tenant"
 import { getLocaleFromCookies } from "@/lib/i18n/server"
 import { getPlan } from "@/lib/plans/registry"
 import { checkStorageLimit } from "@/lib/plans/types"
@@ -85,9 +85,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid upload type" }, { status: 400 })
     }
 
-    // SECURITY: only ADMIN/STAFF may upload site content; regular users are
-    // limited to their own avatar uploads.
-    if (type !== "avatar" && !["ADMIN", "STAFF"].includes(session.user.role)) {
+    const sessionOrgRole = await resolveSessionOrgRole(session)
+    const isOrgEmployee =
+      sessionOrgRole !== null &&
+      ["ADMIN", "STAFF"].includes(sessionOrgRole.role)
+
+    // SECURITY: only current ADMIN/STAFF members may upload site content;
+    // regular users remain limited to their own avatar uploads.
+    if (type !== "avatar" && !isOrgEmployee) {
       return NextResponse.json(
         { error: "You do not have permission to upload this content type" },
         { status: 403 }
@@ -127,11 +132,8 @@ export async function POST(request: NextRequest) {
 
     const config = uploadConfigs[type]
 
-    // Org context: admins/staff upload into THEIR salon's namespace
-    const org =
-      session.user.role === "CLIENTE"
-        ? null
-        : await getSessionOrg()
+    // Tenant namespace is bound only to a currently verified staff/admin org.
+    const org = isOrgEmployee ? sessionOrgRole?.org ?? null : null
 
     // --- Path A: Cloudinary (if the salon configured it) ---
     if (cloudinaryConfigured) {

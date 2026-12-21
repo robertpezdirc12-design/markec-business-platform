@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma"
 import {
   effectivePermissionKeys,
   hasPermission,
+  permissionsFromJson,
   type PermissionKey,
 } from "@/lib/permissions/roles"
 
@@ -48,24 +49,20 @@ export async function getEffectivePermissions(
       },
     })
     if (member) {
-      // OrganizationMember.customRoleId is a stored FK without a Prisma
-      // relation — read the org-scoped custom role by that id (source of
-      // truth for a member's effective permission set in this workspace).
-      let customRolePermissions: unknown = null
-      if (member.customRoleId) {
-        // #130 (P0 security): CustomRole je org-scoped — poiščemo ga SAMO
-        // znotraj iste organizacije, kot član. Prej je findFirst iskal
-        // samo po id (cross-tenant potencial), kar bi lahko prebralo vlogo
-        // iz druge organizacije ob poškodovani referenci.
+      if (member.customRoleId !== null) {
+        // A stored custom role is assigned state, not an optional hint. A
+        // missing/foreign row must deny instead of reverting ADMIN/STAFF to
+        // unrestricted default permissions.
         const customRole = await prisma.customRole.findFirst({
           where: { id: member.customRoleId, organizationId },
           select: { permissions: true },
         })
-        customRolePermissions = customRole?.permissions ?? null
+        if (!customRole) return []
+        return permissionsFromJson(customRole.permissions)
       }
       return effectivePermissionKeys({
         role: member.role as "ADMIN" | "STAFF" | "CLIENTE",
-        customRolePermissions,
+        customRolePermissions: null,
       })
     }
     // No member row — legacy member. Verify genuine org belonging before
@@ -74,7 +71,8 @@ export async function getEffectivePermissions(
       where: { id: userId },
       select: {
         role: true,
-        customRole: { select: { permissions: true } },
+        customRoleId: true,
+        customRole: { select: { organizationId: true, permissions: true } },
         organizationId: true,
         staffs: { select: { organizationId: true, isActive: true } },
       },
@@ -85,13 +83,23 @@ export async function getEffectivePermissions(
     // as the previous single `staff` relation, cross-org safe).
     const belongsToOrg =
       user.organizationId === organizationId ||
-      user.staffs.some(
-        (s) => s.organizationId === organizationId && s.isActive
-      )
+      user.staffs.some((s) => s.organizationId === organizationId && s.isActive)
     if (!belongsToOrg) return []
+    // Legacy User.customRole is a single org-scoped assignment. It may be
+    // used only in that same tenant; invalid or missing references deny
+    // rather than falling back to the global ADMIN/STAFF permission set.
+    if (user.customRoleId !== null) {
+      if (
+        !user.customRole ||
+        user.customRole.organizationId !== organizationId
+      ) {
+        return []
+      }
+      return permissionsFromJson(user.customRole.permissions)
+    }
     return effectivePermissionKeys({
       role: user.role,
-      customRolePermissions: user.customRole?.permissions ?? null,
+      customRolePermissions: null,
     })
   }
 
