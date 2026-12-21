@@ -4,6 +4,7 @@ const database = vi.hoisted(() => ({
   findMembership: vi.fn(),
   findCustomRole: vi.fn(),
   findOrganization: vi.fn(),
+  findUser: vi.fn(),
   resolveActiveOrganizationId: vi.fn(),
 }))
 
@@ -22,6 +23,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     customRole: { findFirst: database.findCustomRole },
     organization: { findUnique: database.findOrganization },
+    user: { findUnique: database.findUser },
   },
 }))
 vi.mock("@/lib/auth/memberships", () => ({
@@ -59,6 +61,9 @@ describe("resolveSessionOrgRole", () => {
     )
     database.findCustomRole.mockResolvedValue(null)
     database.findOrganization.mockResolvedValue({ id: "org-b", status: "ACTIVE" })
+    // Default: no legacy pointer (member-row path only). Legacy dual-read
+    // tests override this.
+    database.findUser.mockResolvedValue(null)
   })
 
   it("returns the live tenant role even when the JWT role is stale", async () => {
@@ -109,5 +114,35 @@ describe("resolveSessionOrgRole", () => {
       where: { id: "role-from-org-a", organizationId: "org-b" },
       select: { id: true },
     })
+  })
+
+  it("resolves a legacy STAFF user who owns the active org (no member row)", async () => {
+    // No OrganizationMember row (pre-backfill account) but legacy evidence
+    // proves ownership of THIS exact org → the scoped dual-read applies.
+    database.findMembership.mockResolvedValue(null)
+    database.findUser.mockResolvedValue({
+      organizationId: "org-b",
+      staffs: [],
+      role: "STAFF",
+    })
+
+    await expect(resolveSessionStaffOrg(session)).resolves.toMatchObject({
+      org: { id: "org-b" },
+      role: "STAFF",
+    })
+  })
+
+  it("does not bind a legacy pointer to a foreign tenant (cross-tenant safe)", async () => {
+    // The legacy user points at org-a, but the session's active org is
+    // org-b. Ownership evidence is scoped to org-b, so the dual-read must
+    // NOT reroute this caller into a foreign workspace.
+    database.findMembership.mockResolvedValue(null)
+    database.findUser.mockResolvedValue({
+      organizationId: "org-a",
+      staffs: [],
+      role: "STAFF",
+    })
+
+    await expect(resolveSessionStaffOrg(session)).resolves.toBeNull()
   })
 })
