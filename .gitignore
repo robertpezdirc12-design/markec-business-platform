@@ -16,6 +16,8 @@ playwright/.cache/
 
 # local sqlite/pg scratch data
 .pgdata/
+data/
+.local/
 .v4b-db.mjs
 .zcode-audit/
 prod.log
